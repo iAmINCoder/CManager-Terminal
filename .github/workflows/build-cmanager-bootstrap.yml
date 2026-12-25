@@ -6,7 +6,7 @@ on:
       architectures:
         description: 'Comma-separated architectures (e.g. aarch64,arm)'
         required: true
-        default: 'aarch64,arm'
+        default: 'aarch64,arm,i686,x86_64'
       release_tag:
         description: 'GitHub Release tag for the built bootstrap ZIPs'
         required: true
