@@ -141,12 +141,23 @@ jobs:
             echo "::warning::Failed packages in ${{ matrix.job.name }} (${{ matrix.job.arch }}):$FAILED"
           fi
 
+      - name: Pack Built .deb Artifacts (Tarball for Safe Upload)
+        if: always()
+        run: |
+          mkdir -p artifact_bundle
+          if ls termux-packages/output/*.deb >/dev/null 2>&1; then
+            tar -cf "artifact_bundle/debs-${{ matrix.job.arch }}-${{ matrix.job.name }}.tar" -C termux-packages/output .
+            ls -lh artifact_bundle/
+          else
+            echo "::warning::No .deb files found to archive for ${{ matrix.job.arch }}-${{ matrix.job.name }}"
+          fi
+
       - name: Upload Built .deb Artifacts
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: debs-${{ matrix.job.arch }}-${{ matrix.job.name }}
-          path: termux-packages/output/*.deb
+          path: artifact_bundle/*.tar
           if-no-files-found: warn
           retention-days: 3
 
@@ -178,13 +189,24 @@ jobs:
             rm -rf old_pages
           fi
 
-          if [ -d new_debs ] && ls new_debs/*.deb >/dev/null 2>&1; then
-            for f in new_debs/*.deb; do
+          mkdir -p unpacked_debs
+          if [ -d new_debs ]; then
+            for t in new_debs/*.tar; do
+              [ -f "$t" ] || continue
+              tar -xf "$t" -C unpacked_debs
+            done
+            cp -f new_debs/*.deb unpacked_debs/ 2>/dev/null || true
+          fi
+
+          if ls unpacked_debs/*.deb >/dev/null 2>&1; then
+            for f in unpacked_debs/*.deb; do
               size=$(stat -c%s "$f")
+              base=$(basename "$f")
+              safe_base="${base//:/_}"
               if [ "$size" -gt 99614720 ]; then
-                echo "::warning::Skipping oversized package (>95MB): $(basename "$f")"
+                echo "::warning::Skipping oversized package (>95MB): $base"
               else
-                cp -f "$f" repo_pages/pool/main/
+                cp -f "$f" "repo_pages/pool/main/$safe_base"
               fi
             done
           else
