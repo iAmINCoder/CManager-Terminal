@@ -3,16 +3,25 @@ name: Build C-TermEx APT Repo
 on:
   workflow_dispatch:
     inputs:
-      packages:
-        description: 'Space-separated package names to build (e.g. tree zip unzip git)'
+      preset:
+        description: 'Package set to build (all-essential builds full suite with ffmpeg/python/git/nodejs/clang/go/php; custom uses custom_packages)'
         required: true
-        default: 'tree zip unzip'
-      arch:
-        description: 'Target architecture'
-        required: true
-        default: 'aarch64'
+        default: 'all-essential'
         type: choice
         options:
+          - all-essential
+          - custom
+      custom_packages:
+        description: 'Space-separated package names (only used when preset is custom)'
+        required: false
+        default: 'ffmpeg git python nodejs openssh'
+      arch:
+        description: 'Target ABI architecture (select "all" to build aarch64, arm, i686, and x86_64 together)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
           - aarch64
           - arm
           - i686
@@ -22,27 +31,62 @@ permissions:
   contents: write
 
 jobs:
-  build-and-publish-apt:
-    name: Build & Publish APT Packages (${{ inputs.arch }})
+  plan-batches:
+    name: Plan Multi-ABI Package Batches
     runs-on: ubuntu-latest
+    outputs:
+      jobs_matrix: ${{ steps.set-matrix.outputs.jobs_matrix }}
+    steps:
+      - name: Generate Matrix (All ABIs x Package Batches)
+        id: set-matrix
+        env:
+          INPUT_PRESET: ${{ inputs.preset }}
+          INPUT_CUSTOM: ${{ inputs.custom_packages }}
+          INPUT_ARCH: ${{ inputs.arch }}
+        run: |
+          python3 - << 'PY_EOF' >> "$GITHUB_OUTPUT"
+          import json, os
+
+          preset = os.environ["INPUT_PRESET"]
+          custom = " ".join(os.environ["INPUT_CUSTOM"].split())
+          arch_in = os.environ["INPUT_ARCH"]
+
+          arches = ["aarch64", "arm", "i686", "x86_64"] if arch_in == "all" else [arch_in]
+
+          if preset == "custom":
+              batches = [{"name": "custom", "packages": custom}]
+          else:
+              batches = [
+                  {"name": "core-cli", "packages": "git openssh curl wget aria2 zip unzip p7zip tar gzip xz-utils bzip2 zstd tree jq htop tmux rsync bc less which dos2unix"},
+                  {"name": "python-editors", "packages": "python nano vim neovim sqlite"},
+                  {"name": "nodejs", "packages": "nodejs"},
+                  {"name": "media-ffmpeg", "packages": "ffmpeg imagemagick"},
+                  {"name": "c-toolchain", "packages": "clang make cmake ninja pkg-config"},
+                  {"name": "languages", "packages": "golang php ruby perl lua54"},
+                  {"name": "net-sys-utils", "packages": "nmap netcat-openbsd dnsutils iproute2 procps file grep sed gawk findutils diffutils patch openssl-tool gnupg"},
+              ]
+
+          matrix = []
+          for a in arches:
+              for b in batches:
+                  matrix.append({"arch": a, "name": b["name"], "packages": b["packages"]})
+
+          print("jobs_matrix=" + json.dumps(matrix, separators=(",", ":")))
+          PY_EOF
+
+  build-batch:
+    name: Build ${{ matrix.job.name }} (${{ matrix.job.arch }})
+    needs: plan-batches
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJson(needs.plan-batches.outputs.jobs_matrix) }}
     steps:
       - name: Free Disk Space on Runner
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
-          sudo apt-get update
-          sudo apt-get install -y dpkg-dev apt-utils
           df -h
-
-      - name: Checkout Existing gh-pages APT Repo (if any)
-        run: |
-          mkdir -p repo_pages
-          if git ls-remote --heads "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages | grep -q gh-pages; then
-            git clone --depth 1 --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" repo_pages
-          else
-            cd repo_pages
-            git init
-            git checkout -b gh-pages
-          fi
 
       - name: Clone termux-packages
         run: |
@@ -54,6 +98,10 @@ jobs:
           sed -i 's|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME="com.cmanager.terminal"|' scripts/properties.sh || true
           sed -i 's|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE="com.cmanager.terminal"|' scripts/properties.sh || true
           grep -nE "TERMUX_APP(__PACKAGE_NAME|_PACKAGE)" scripts/properties.sh
+
+          if [ -f packages/nano/build.sh ]; then
+            sed -i 's|https://nano-editor.org/dist/latest/|https://ftp.gnu.org/gnu/nano/|g' packages/nano/build.sh || true
+          fi
 
           cat << 'PATCH_EOF' >> packages/termux-tools/build.sh
 
@@ -74,22 +122,81 @@ jobs:
 
           mkdir -p output
 
-      - name: Build Packages for com.cmanager.terminal (${{ inputs.arch }})
+      - name: Build Packages (${{ matrix.job.name }} / ${{ matrix.job.arch }})
         working-directory: termux-packages
         run: |
-          for pkg in ${{ inputs.packages }}; do
-            echo "=== Building $pkg for ${{ inputs.arch }} ==="
-            ./scripts/run-docker.sh ./build-package.sh -a "${{ inputs.arch }}" "$pkg"
+          FAILED=""
+          for pkg in ${{ matrix.job.packages }}; do
+            echo "========================================"
+            echo "Building $pkg for ${{ matrix.job.arch }} (com.cmanager.terminal)"
+            echo "========================================"
+            if ! ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.job.arch }}" "$pkg"; then
+              echo "::warning::Package $pkg (${{ matrix.job.arch }}) failed; continuing with remaining packages"
+              FAILED="$FAILED $pkg"
+            fi
           done
-          ls -lh output/*.deb
+          echo "Built .deb files for ${{ matrix.job.arch }}:"
+          ls -lh output/*.deb || true
+          if [ -n "$FAILED" ]; then
+            echo "::warning::Failed packages in ${{ matrix.job.name }} (${{ matrix.job.arch }}):$FAILED"
+          fi
 
-      - name: Update APT Repository Index
+      - name: Upload Built .deb Artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debs-${{ matrix.job.arch }}-${{ matrix.job.name }}
+          path: termux-packages/output/*.deb
+          if-no-files-found: warn
+          retention-days: 3
+
+  publish-apt-repo:
+    name: Publish Merged Multi-ABI APT Repo
+    needs: build-batch
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install APT Indexing Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils
+
+      - name: Download All Built .deb Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: new_debs
+          merge-multiple: true
+
+      - name: Merge Existing & New .deb Files into Clean gh-pages Repo
         run: |
           mkdir -p repo_pages/pool/main
-          cp -f termux-packages/output/*.deb repo_pages/pool/main/
-          touch repo_pages/.nojekyll
+          if git ls-remote --heads "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages | grep -q gh-pages; then
+            git clone --depth 1 --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" old_pages
+            if [ -d old_pages/pool/main ]; then
+              cp -f old_pages/pool/main/*.deb repo_pages/pool/main/ 2>/dev/null || true
+            fi
+            rm -rf old_pages
+          fi
 
+          if [ -d new_debs ] && ls new_debs/*.deb >/dev/null 2>&1; then
+            for f in new_debs/*.deb; do
+              size=$(stat -c%s "$f")
+              if [ "$size" -gt 99614720 ]; then
+                echo "::warning::Skipping oversized package (>95MB): $(basename "$f")"
+              else
+                cp -f "$f" repo_pages/pool/main/
+              fi
+            done
+          else
+            echo "::error::No .deb packages were produced by any batch."
+            exit 1
+          fi
+
+          touch repo_pages/.nojekyll
           cd repo_pages
+          echo "Total .deb files in pool/main: $(ls -1 pool/main/*.deb | wc -l)"
+          du -sh pool/main
+
           for a in aarch64 arm i686 x86_64; do
             mkdir -p "dists/stable/main/binary-${a}"
             dpkg-scanpackages --arch "${a}" --multiversion pool/main > "dists/stable/main/binary-${a}/Packages"
@@ -105,11 +212,13 @@ jobs:
             -o APT::FTPArchive::Release::Components="main" \
             release dists/stable > dists/stable/Release
 
-      - name: Publish to gh-pages Branch
+      - name: Publish to gh-pages Branch (Squashed History)
         working-directory: repo_pages
         run: |
+          git init
+          git checkout -b gh-pages
           git config user.name "C-TermEx Bot"
           git config user.email "actions@users.noreply.github.com"
           git add -A
-          git commit -m "Update C-TermEx APT repo (${{ inputs.arch }}: ${{ inputs.packages }})" || echo "No changes to commit"
+          git commit -m "Update C-TermEx APT repo (${{ inputs.arch }} / ${{ inputs.preset }})"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
