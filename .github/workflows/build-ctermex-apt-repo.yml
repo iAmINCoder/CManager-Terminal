@@ -1,0 +1,115 @@
+name: Build C-TermEx APT Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Space-separated package names to build (e.g. tree zip unzip git)'
+        required: true
+        default: 'tree zip unzip'
+      arch:
+        description: 'Target architecture'
+        required: true
+        default: 'aarch64'
+        type: choice
+        options:
+          - aarch64
+          - arm
+          - i686
+          - x86_64
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-apt:
+    name: Build & Publish APT Packages (${{ inputs.arch }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Disk Space on Runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils
+          df -h
+
+      - name: Checkout Existing gh-pages APT Repo (if any)
+        run: |
+          mkdir -p repo_pages
+          if git ls-remote --heads "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages | grep -q gh-pages; then
+            git clone --depth 1 --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" repo_pages
+          else
+            cd repo_pages
+            git init
+            git checkout -b gh-pages
+          fi
+
+      - name: Clone termux-packages
+        run: |
+          git clone --depth 1 https://github.com/termux/termux-packages.git termux-packages
+
+      - name: Configure Custom Prefix (com.cmanager.terminal)
+        working-directory: termux-packages
+        run: |
+          sed -i 's|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME="com.cmanager.terminal"|' scripts/properties.sh || true
+          sed -i 's|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE="com.cmanager.terminal"|' scripts/properties.sh || true
+          grep -nE "TERMUX_APP(__PACKAGE_NAME|_PACKAGE)" scripts/properties.sh
+
+          cat << 'PATCH_EOF' >> packages/termux-tools/build.sh
+
+          if declare -F termux_step_pre_configure >/dev/null; then
+            eval "ctermex_orig_$(declare -f termux_step_pre_configure)"
+          else
+            ctermex_orig_termux_step_pre_configure() { :; }
+          fi
+          termux_step_pre_configure() {
+            ctermex_orig_termux_step_pre_configure
+            export TERMUX_APP_PACKAGE="${TERMUX_APP__PACKAGE_NAME:-com.cmanager.terminal}"
+            export TERMUX_PREFIX="${TERMUX__PREFIX:-/data/data/com.cmanager.terminal/files/usr}"
+            export TERMUX_ANDROID_HOME="${TERMUX__HOME:-/data/data/com.cmanager.terminal/files/home}"
+            export TERMUX_BASE_DIR="${TERMUX__ROOTFS:-/data/data/com.cmanager.terminal/files}"
+            export TERMUX_CACHE_DIR="${TERMUX__CACHE_DIR:-/data/data/com.cmanager.terminal/cache}"
+          }
+          PATCH_EOF
+
+          mkdir -p output
+
+      - name: Build Packages for com.cmanager.terminal (${{ inputs.arch }})
+        working-directory: termux-packages
+        run: |
+          for pkg in ${{ inputs.packages }}; do
+            echo "=== Building $pkg for ${{ inputs.arch }} ==="
+            ./scripts/run-docker.sh ./build-package.sh -a "${{ inputs.arch }}" "$pkg"
+          done
+          ls -lh output/*.deb
+
+      - name: Update APT Repository Index
+        run: |
+          mkdir -p repo_pages/pool/main
+          cp -f termux-packages/output/*.deb repo_pages/pool/main/
+          touch repo_pages/.nojekyll
+
+          cd repo_pages
+          for a in aarch64 arm i686 x86_64; do
+            mkdir -p "dists/stable/main/binary-${a}"
+            dpkg-scanpackages --arch "${a}" --multiversion pool/main > "dists/stable/main/binary-${a}/Packages"
+            gzip -9 -k -f "dists/stable/main/binary-${a}/Packages"
+          done
+
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="C-TermEx" \
+            -o APT::FTPArchive::Release::Label="C-TermEx" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="aarch64 arm i686 x86_64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release dists/stable > dists/stable/Release
+
+      - name: Publish to gh-pages Branch
+        working-directory: repo_pages
+        run: |
+          git config user.name "C-TermEx Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Update C-TermEx APT repo (${{ inputs.arch }}: ${{ inputs.packages }})" || echo "No changes to commit"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
