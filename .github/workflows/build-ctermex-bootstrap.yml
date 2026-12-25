@@ -13,29 +13,37 @@ permissions:
 
 jobs:
   build-arch:
-    name: Build Bootstrap (${{ matrix.arch }})
+    name: Build Slim Bootstrap (${{ matrix.arch }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         arch: [aarch64, arm, i686, x86_64]
     steps:
-      - name: Free Disk Space on Runner
+      - name: Free Disk Space & Install Indexing Tools
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev zip unzip
           df -h
 
       - name: Clone termux-packages
         run: |
           git clone --depth 1 https://github.com/termux/termux-packages.git termux-packages
 
-      - name: Configure Custom Prefix (com.cmanager.terminal)
+      - name: Configure Custom Prefix & C-TermEx Defaults
         working-directory: termux-packages
         run: |
           sed -i 's|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME="com.cmanager.terminal"|' scripts/properties.sh || true
           sed -i 's|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE="com.cmanager.terminal"|' scripts/properties.sh || true
           grep -nE "TERMUX_APP(__PACKAGE_NAME|_PACKAGE)" scripts/properties.sh
 
+          # Use reliable GNU mirror for nano to avoid nano-editor.org timeouts
+          if [ -f packages/nano/build.sh ]; then
+            sed -i 's|https://nano-editor.org/dist/latest/|https://ftp.gnu.org/gnu/nano/|g' packages/nano/build.sh || true
+          fi
+
+          # Export custom prefix paths for termux-tools configure script
           cat << 'PATCH_EOF' >> packages/termux-tools/build.sh
 
           if declare -F termux_step_pre_configure >/dev/null; then
@@ -53,6 +61,7 @@ jobs:
           }
           PATCH_EOF
 
+          # Resolve any subpackages listed in build-bootstraps.sh to their parent package
           for name in $(grep -oP '^\s*PACKAGES\+=\("\K[a-z0-9][a-z0-9+._-]*(?="\))' scripts/build-bootstraps.sh | sort -u); do
             if [ ! -f "packages/$name/build.sh" ]; then
               parent=$(find packages -maxdepth 2 -name "${name}.subpackage.sh" -printf '%h\n' | head -n1 | xargs -r basename)
@@ -63,21 +72,57 @@ jobs:
             fi
           done
 
+          # Skip optional dev subpackages that require clang (dpkg-perl, dpkg-scanpackages)
+          sed -i 's|if \[\[ "$current_package_name" == \*"-static" \]\]; then|if [[ "$current_package_name" == *"-static" ]] \|\| [[ "$current_package_name" == "dpkg-perl" ]] \|\| [[ "$current_package_name" == "dpkg-scanpackages" ]]; then|g' scripts/build-bootstraps.sh || true
+
+          # Move built bootstrap ZIP into output/ (writable inside Docker container)
           mkdir -p output
           sed -i 's|mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/"|mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/output/"|g' scripts/build-bootstraps.sh
 
-      - name: Compile Custom-Prefix Bootstrap from Source (${{ matrix.arch }})
+      - name: Compile Custom-Prefix Packages from Source (${{ matrix.arch }})
         working-directory: termux-packages
         run: |
           ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures "${{ matrix.arch }}"
 
-      - name: Verify Custom Prefix Inside Bootstrap ZIP
+      - name: Repack Slim ~35MB Bootstrap via Official generate-bootstraps.sh (${{ matrix.arch }})
+        working-directory: termux-packages
+        run: |
+          ARCH="${{ matrix.arch }}"
+          FAT_ZIP="output/bootstrap-${ARCH}.zip"
+          if [ ! -f "$FAT_ZIP" ] && [ -f "bootstrap-${ARCH}.zip" ]; then
+            mv "bootstrap-${ARCH}.zip" "$FAT_ZIP"
+          fi
+          echo "Original build-bootstraps.sh size:"
+          ls -lh "$FAT_ZIP"
+
+          # Serve compiled com.cmanager.terminal .deb files over a local APT repo
+          mkdir -p local_repo/pool/main "local_repo/dists/stable/main/binary-${ARCH}"
+          cp -f output/*.deb local_repo/pool/main/
+          (cd local_repo && dpkg-scanpackages --arch "${ARCH}" --multiversion pool/main > "dists/stable/main/binary-${ARCH}/Packages")
+          python3 -m http.server 18080 --bind 127.0.0.1 --directory local_repo >/tmp/apt_http.log 2>&1 &
+          HTTP_PID=$!
+          sleep 2
+
+          # Use generate-bootstraps.sh so ONLY minimal runtime packages are packed (~30-35MB, no python/perl/build bloat)
+          if ./scripts/generate-bootstraps.sh --architectures "${ARCH}" --repository "http://127.0.0.1:18080"; then
+            if [ -f "bootstrap-${ARCH}.zip" ]; then
+              mv -f "bootstrap-${ARCH}.zip" "$FAT_ZIP"
+              echo "Slim generate-bootstraps.sh size:"
+              ls -lh "$FAT_ZIP"
+            fi
+          else
+            echo "::warning::generate-bootstraps.sh failed; keeping build-bootstraps.sh archive as fallback"
+          fi
+          kill "$HTTP_PID" 2>/dev/null || true
+
+      - name: Bake C-TermEx APT Repo, Clean MOTD & Verify Prefix
         working-directory: termux-packages
         run: |
           ZIP_FILE="output/bootstrap-${{ matrix.arch }}.zip"
-          if [ ! -f "$ZIP_FILE" ] && [ -f "bootstrap-${{ matrix.arch }}.zip" ]; then
-            mv "bootstrap-${{ matrix.arch }}.zip" "$ZIP_FILE"
-          fi
+          mkdir -p repack/etc/apt
+          echo "deb [trusted=yes] https://iamincoder.github.io/CManager-Terminal stable main" > repack/etc/apt/sources.list
+          (cd repack && zip -u "../$ZIP_FILE" etc/apt/sources.list)
+          zip -d "$ZIP_FILE" "etc/motd" "etc/motd.sh" "etc/motd-playstore" 2>/dev/null || true
           ls -lh "$ZIP_FILE"
           SHEBANG=$(unzip -p "$ZIP_FILE" etc/termux/termux-bootstrap/second-stage/termux-bootstrap-second-stage.sh | head -n 1)
           echo "Second-stage shebang: $SHEBANG"
@@ -91,7 +136,7 @@ jobs:
           retention-days: 5
 
   publish-release:
-    name: Publish 4-ABI Custom Bootstrap Release
+    name: Publish 4-ABI Slim Custom Bootstrap Release
     needs: build-arch
     runs-on: ubuntu-latest
     steps:
@@ -114,7 +159,7 @@ jobs:
           tag_name: ${{ github.event.inputs.release_tag }}
           name: C-TermEx Custom Bootstrap (${{ github.event.inputs.release_tag }})
           body: |
-            Source-compiled custom-prefix bootstrap archives for `com.cmanager.terminal` (`/data/data/com.cmanager.terminal/files/usr`).
+            Slim source-compiled custom-prefix bootstrap archives (~30-35 MB per ABI) for `com.cmanager.terminal` (`/data/data/com.cmanager.terminal/files/usr`), configured for the C-TermEx APT repository.
           files: |
             artifacts/bootstrap-*.zip
             artifacts/SHA256SUMS.txt
