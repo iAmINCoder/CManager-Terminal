@@ -1,0 +1,120 @@
+name: Build C-TermEx Custom Bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag for the built bootstrap ZIPs'
+        required: true
+        default: 'bootstrap-latest'
+
+permissions:
+  contents: write
+
+jobs:
+  build-arch:
+    name: Build Bootstrap (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, arm, i686, x86_64]
+    steps:
+      - name: Free Disk Space on Runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          df -h
+
+      - name: Clone termux-packages
+        run: |
+          git clone --depth 1 https://github.com/termux/termux-packages.git termux-packages
+
+      - name: Configure Custom Prefix (com.cmanager.terminal)
+        working-directory: termux-packages
+        run: |
+          sed -i 's|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME="com.cmanager.terminal"|' scripts/properties.sh || true
+          sed -i 's|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE="com.cmanager.terminal"|' scripts/properties.sh || true
+          grep -nE "TERMUX_APP(__PACKAGE_NAME|_PACKAGE)" scripts/properties.sh
+
+          cat << 'PATCH_EOF' >> packages/termux-tools/build.sh
+
+          if declare -F termux_step_pre_configure >/dev/null; then
+            eval "ctermex_orig_$(declare -f termux_step_pre_configure)"
+          else
+            ctermex_orig_termux_step_pre_configure() { :; }
+          fi
+          termux_step_pre_configure() {
+            ctermex_orig_termux_step_pre_configure
+            export TERMUX_APP_PACKAGE="${TERMUX_APP__PACKAGE_NAME:-com.cmanager.terminal}"
+            export TERMUX_PREFIX="${TERMUX__PREFIX:-/data/data/com.cmanager.terminal/files/usr}"
+            export TERMUX_ANDROID_HOME="${TERMUX__HOME:-/data/data/com.cmanager.terminal/files/home}"
+            export TERMUX_BASE_DIR="${TERMUX__ROOTFS:-/data/data/com.cmanager.terminal/files}"
+            export TERMUX_CACHE_DIR="${TERMUX__CACHE_DIR:-/data/data/com.cmanager.terminal/cache}"
+          }
+          PATCH_EOF
+
+          for name in $(grep -oP '^\s*PACKAGES\+=\("\K[a-z0-9][a-z0-9+._-]*(?="\))' scripts/build-bootstraps.sh | sort -u); do
+            if [ ! -f "packages/$name/build.sh" ]; then
+              parent=$(find packages -maxdepth 2 -name "${name}.subpackage.sh" -printf '%h\n' | head -n1 | xargs -r basename)
+              if [ -n "$parent" ]; then
+                echo "Mapping subpackage $name -> $parent"
+                sed -i "s|PACKAGES+=(\"$name\")|PACKAGES+=(\"$parent\")|g" scripts/build-bootstraps.sh
+              fi
+            fi
+          done
+
+          mkdir -p output
+          sed -i 's|mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/"|mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/output/"|g' scripts/build-bootstraps.sh
+
+      - name: Compile Custom-Prefix Bootstrap from Source (${{ matrix.arch }})
+        working-directory: termux-packages
+        run: |
+          ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures "${{ matrix.arch }}"
+
+      - name: Verify Custom Prefix Inside Bootstrap ZIP
+        working-directory: termux-packages
+        run: |
+          ZIP_FILE="output/bootstrap-${{ matrix.arch }}.zip"
+          if [ ! -f "$ZIP_FILE" ] && [ -f "bootstrap-${{ matrix.arch }}.zip" ]; then
+            mv "bootstrap-${{ matrix.arch }}.zip" "$ZIP_FILE"
+          fi
+          ls -lh "$ZIP_FILE"
+          SHEBANG=$(unzip -p "$ZIP_FILE" etc/termux/termux-bootstrap/second-stage/termux-bootstrap-second-stage.sh | head -n 1)
+          echo "Second-stage shebang: $SHEBANG"
+          echo "$SHEBANG" | grep -q "/data/data/com.cmanager.terminal/files/usr"
+
+      - name: Upload Bootstrap Artifact (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-${{ matrix.arch }}
+          path: termux-packages/output/bootstrap-${{ matrix.arch }}.zip
+          retention-days: 5
+
+  publish-release:
+    name: Publish 4-ABI Custom Bootstrap Release
+    needs: build-arch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Bootstrap Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate Checksums
+        working-directory: artifacts
+        run: |
+          ls -lh bootstrap-*.zip
+          sha256sum bootstrap-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag }}
+          name: C-TermEx Custom Bootstrap (${{ github.event.inputs.release_tag }})
+          body: |
+            Source-compiled custom-prefix bootstrap archives for `com.cmanager.terminal` (`/data/data/com.cmanager.terminal/files/usr`).
+          files: |
+            artifacts/bootstrap-*.zip
+            artifacts/SHA256SUMS.txt
