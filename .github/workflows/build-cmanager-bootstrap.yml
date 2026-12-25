@@ -1,0 +1,55 @@
+name: Build CManager Terminal Bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      architectures:
+        description: 'Comma-separated architectures (e.g. aarch64,arm)'
+        required: true
+        default: 'aarch64,arm'
+      release_tag:
+        description: 'GitHub Release tag for the built bootstrap ZIPs'
+        required: true
+        default: 'bootstrap-latest'
+
+permissions:
+  contents: write
+
+jobs:
+  build-bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Disk Space on Runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h
+
+      - name: Clone termux-packages
+        run: |
+          git clone --depth 1 https://github.com/termux/termux-packages.git termux-packages
+
+      - name: Configure Custom Package Prefix (com.cmanager.terminal)
+        working-directory: termux-packages
+        run: |
+          sed -i 's|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE="com.cmanager.terminal"|' scripts/properties.sh
+          grep -n "TERMUX_APP_PACKAGE" scripts/properties.sh
+
+      - name: Build Custom-Prefix Bootstrap Archives
+        working-directory: termux-packages
+        run: |
+          ./scripts/generate-bootstraps.sh --architectures "${{ github.event.inputs.architectures }}"
+          ls -lh bootstrap-*.zip
+          sha256sum bootstrap-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Bootstrap ZIPs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag }}
+          name: CManager Terminal Custom Bootstrap (${{ github.event.inputs.release_tag }})
+          body: |
+            Custom-prefix bootstrap archives built for `com.cmanager.terminal` (`/data/data/com.cmanager.terminal/files/usr`).
+          files: |
+            termux-packages/bootstrap-*.zip
+            termux-packages/SHA256SUMS.txt
+
