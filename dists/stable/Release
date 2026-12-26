@@ -1,0 +1,47 @@
+Architectures: aarch64 arm i686 x86_64
+Codename: stable
+Components: main
+Date: Sat, 26 Dec 2026 07:28:27 +0000
+Label: C-TermEx
+Origin: C-TermEx
+Suite: stable
+MD5Sum:
+ 639dd6d22bdc4707afb550a2fed8a567              158 Release
+ 7172dc6f6958565a6cc1d0d2586c4820           259196 main/binary-aarch64/Packages
+ a7991821d32fa8e68080a253cb6dacd5            85105 main/binary-aarch64/Packages.gz
+ 47290f7e6827c89725131773ffd3ff56           253660 main/binary-arm/Packages
+ 52465846b1b04b9d84468d1d35f21259            84772 main/binary-arm/Packages.gz
+ 0b97d3c29b90a29fc7bac8e584bca60b           256103 main/binary-i686/Packages
+ 5f799478ec4b57bd20eeed2397aca8b5            85063 main/binary-i686/Packages.gz
+ ac91f119a8f2fe2aa263b9433fd93428           258181 main/binary-x86_64/Packages
+ c38efece9d5c360fffd9133193fa24a7            85109 main/binary-x86_64/Packages.gz
+SHA1:
+ c2b8052bca7673184437edbf640a651a09e944db              158 Release
+ 17578e7bee52d1d1e68a4aba22afbbd9864967d0           259196 main/binary-aarch64/Packages
+ 777ccfdb77f5b21af8de740cb15914e25d96a5c8            85105 main/binary-aarch64/Packages.gz
+ 095fc7f45933bac06e2b0dd3d5831cfa1da5d535           253660 main/binary-arm/Packages
+ bf1d7d4ab77923b0ec37a8b0054e7bc5d5795ddb            84772 main/binary-arm/Packages.gz
+ d6f9b7c247c4ce8cf1b6cde0e9efced1477f306b           256103 main/binary-i686/Packages
+ d5613e5b60c774318922cce310455e2ac7209eb8            85063 main/binary-i686/Packages.gz
+ b01ff26d98c2d7435fb7d5de27e758d144c78ac1           258181 main/binary-x86_64/Packages
+ 72bafe5c7002d9e8ad766377f53732ca8709736c            85109 main/binary-x86_64/Packages.gz
+SHA256:
+ 74b64906a8a08a3266ef0d3ee69379324b85f663f48cadd685c1128b098b8c54              158 Release
+ 17c018dfed8c463901c1c43237834a0fa5578c9c7dbf93bb86d575ed8f5815dd           259196 main/binary-aarch64/Packages
+ f736796f5257d65c42e97a8545cdb8664534f49fdc3f5582d1d06723187fa034            85105 main/binary-aarch64/Packages.gz
+ 8e1327f83a607c66c1235705acbc8a7fdd543317660942425d88c55c311dbc11           253660 main/binary-arm/Packages
+ 6066e9ed2fa49a21ff45a84b80a9c6c8fe9b15a860fbf7da258b4bdf0cd90a01            84772 main/binary-arm/Packages.gz
+ 61ece5b7eed17842c50227ce8cf0e594a2810a1e3f964c24a15830950ca9734d           256103 main/binary-i686/Packages
+ 99e7b00f72b898acff5ee9d5ac922e820a41ed1483e00e4b2e867e005b2e3660            85063 main/binary-i686/Packages.gz
+ ddf044f58001d7e0cb3886b174b4a57dabe11ba77516e135b2d886bafd8490fc           258181 main/binary-x86_64/Packages
+ 3362dd15e58ffa12a902c336820700ccc83ddc9b5ddc5bb03fd69082d3378bb4            85109 main/binary-x86_64/Packages.gz
+SHA512:
+ b4f188d828efe0f4b390809e26f6a22eb78e6b147b2d94952ecdea2f24c2511b70673f99a004b63ea2224acc86d685404535aea3738dd4a1a89febe09158eff6              158 Release
+ e2e31e7921df8c0eb8f145188464cf9ba1c3e769e9a61b714f7d7ce10cd2f5c89850932233b26493c38491d379b67b0c1d8153295fa8eb89483fe20854cbb5da           259196 main/binary-aarch64/Packages
+ c7e554c177a2230bd0d79026b323fdc3fd89d60a578541ec51f8726ef146c1dea09991ca08f198832c18bae60a91929256e65136a201e23be0d551b6cc50c043            85105 main/binary-aarch64/Packages.gz
+ 503c164495e7388dcc70cf699be3cbf7f549648b27e409f665ced9353389e509748f4cbaa9bb33b03b5b0347ca1979648a9f864164fec89c9379c87986757d1e           253660 main/binary-arm/Packages
+ be141fe565f78a2a98b0a6f91cca030e5d551c38ba4cbc6c241132c237acc2df4de3a9d6ff8dd2ef06695f10129995fb088d1a864335b2bb241098e4ae6c8778            84772 main/binary-arm/Packages.gz
+ 449e1235b7a1f8e6d1a5170e267b62c11fa0084a98809fc8792b37520b8a1bbf81c6f576ecbb31e309370031bbf136f3922d12d1765dbfee6b1fb6e7364ec16e           256103 main/binary-i686/Packages
+ c90175c54fa42cd4db0edcbabc8931286caaf1b988190ec87627cb68253035e45658010c5a1c58b2969d79a8a2f9350e2ee130b381695c4f80f7c8210841c483            85063 main/binary-i686/Packages.gz
+ 76e45fe4b544b1e249c3e73b312a0f83386a496887322238a230498d6d0a7bdb88b130be2f74a98ab295b784c85eb2169f9e86ecaf879688699caf3a34bb9407           258181 main/binary-x86_64/Packages
+ db3a203dafc74adb58f4dd81d69b782abf8e7ba6e43410ef57c72c0440657407b217ac11d9e2ec1f9a929e230ed13cf50fc39c1e8d4b5382351f95b36318b96f            85109 main/binary-x86_64/Packages.gz
