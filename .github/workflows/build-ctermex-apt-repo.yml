@@ -60,7 +60,8 @@ jobs:
                   {"name": "core-cli", "packages": "git openssh curl wget aria2 zip unzip p7zip tar gzip xz-utils bzip2 zstd tree jq htop tmux rsync bc less which dos2unix"},
                   {"name": "python-editors", "packages": "python nano vim neovim sqlite"},
                   {"name": "nodejs", "packages": "nodejs"},
-                  {"name": "media-ffmpeg", "packages": "ffmpeg imagemagick"},
+                  {"name": "ffmpeg", "packages": "ffmpeg"},
+                  {"name": "imagemagick", "packages": "imagemagick"},
                   {"name": "c-toolchain", "packages": "clang make cmake ninja pkg-config"},
                   {"name": "languages", "packages": "golang php ruby perl lua54"},
                   {"name": "net-sys-utils", "packages": "nmap netcat-openbsd dnsutils iproute2 procps file grep sed gawk findutils diffutils patch openssl-tool gnupg"},
@@ -126,17 +127,26 @@ jobs:
         working-directory: termux-packages
         run: |
           FAILED=""
+          BUILT=""
           for pkg in ${{ matrix.job.packages }}; do
             echo "========================================"
             echo "Building $pkg for ${{ matrix.job.arch }} (com.cmanager.terminal)"
             echo "========================================"
-            if ! ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.job.arch }}" "$pkg"; then
+            if ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.job.arch }}" -C "$pkg"; then
+              BUILT="$BUILT $pkg"
+            else
               echo "::warning::Package $pkg (${{ matrix.job.arch }}) failed; continuing with remaining packages"
               FAILED="$FAILED $pkg"
             fi
           done
           echo "Built .deb files for ${{ matrix.job.arch }}:"
           ls -lh output/*.deb || true
+          {
+            echo "### Batch: \`${{ matrix.job.name }}\` (\`${{ matrix.job.arch }}\`)"
+            echo "- **Succeeded**: ${BUILT:-none}"
+            echo "- **Failed**: ${FAILED:-none}"
+            echo "- **Total .deb count**: $(ls -1 output/*.deb 2>/dev/null | wc -l)"
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$FAILED" ]; then
             echo "::warning::Failed packages in ${{ matrix.job.name }} (${{ matrix.job.arch }}):$FAILED"
           fi
@@ -153,7 +163,7 @@ jobs:
           fi
 
       - name: Upload Built .deb Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debs-${{ matrix.job.arch }}-${{ matrix.job.name }}
@@ -173,7 +183,7 @@ jobs:
           sudo apt-get install -y dpkg-dev apt-utils
 
       - name: Download All Built .deb Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: new_debs
           merge-multiple: true
